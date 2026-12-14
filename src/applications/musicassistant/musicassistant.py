@@ -125,6 +125,8 @@ class MusicAssistant(BaseApp):
             time.sleep(2)
 
         self.j = jpegdec.JPEG(self.display)
+        self.p = pngdec.PNG(self.display)
+        
         self.state = State()
         self.mqtt = None
 
@@ -451,20 +453,34 @@ class MusicAssistant(BaseApp):
     def show_image(self, img):
         if not img:
             return
+        if img.startswith(b"\xff\xd8\xff"):
+            #test for and display JPG. 
+            try:
+                 self.j.open_RAM(memoryview(img))
 
-        try:
-            self.j.open_RAM(memoryview(img))
+                img_width = self.j.get_width()
+                img_height = self.j.get_height()
+                img_x = (self.width - img_width) // 2
+                img_y = (self.height - img_height) // 2
 
-            img_width = self.j.get_width()
-            img_height = self.j.get_height()
-            img_x = (self.width - img_width) // 2
-            img_y = (self.height - img_height) // 2
+                self.clear(0)
+                self.j.decode(img_x, img_y, jpegdec.JPEG_SCALE_FULL, dither=True)
+            except Exception as e:
+                print("Failed to load image:", e)
+        #test for PNG and display PNG.     
+        elif img.startswith(b"\x89PNG\r\n\x1a\n"):
+            try:
+                self.p.open_RAM(memoryview(img))
+                img_width = self.p.get_width()
+                img_height = self.p.get_height()
+                img_x = (self.width - img_width) // 2
+                img_y = (self.height - img_height) // 2
 
-            self.clear(0)
-            self.j.decode(img_x, img_y, jpegdec.JPEG_SCALE_FULL, dither=True)
+                self.clear(0)
+                self.p.decode(img_x, img_y)
+            except Exception as e:
+                print("Failed to load image:", e)
 
-        except Exception as e:
-            print("Failed to load image:", e)
 
     def write_track(self):
         if self.state.track and self.state.display_mode in (1, 2):
@@ -474,7 +490,9 @@ class MusicAssistant(BaseApp):
             artists = ", ".join([artist.get("name") for artist in self.state.track.get("artists", [])])
             artists = clean_text(artists)
 
-            max_title_chars = 20
+            #max_title_chars = 20
+            max_title_chars = 30
+
             max_artist_chars = 35
 
             now = time.time()
@@ -592,10 +610,17 @@ def clean_text(text):
 
 def get_album_cover(track):
     img_url = track["album"]["images"][1]["url"]
-
+    ha_port=getattr(secrets, "HA_PORT", 8123)
+    ha_proto=getattr(secrets, "HA_PROTO", "http")
+    ha_host=getattr(secrets, "HA_HOST", None)
     if not img_url:
         return None
 
+    #In some situations (mine at leat) Home Assistant sends just relative path rather than full URL. 
+    #if we get just the relative path, make it a full URL.
+    if img_url.startswith("/api/media_player_proxy/"):
+        img_url=f'{ha_proto}://{ha_host}:{ha_port}'+img_url     
+        
     try:
         response = requests.get(img_url)
 
@@ -623,4 +648,5 @@ def launch():
     app.clear()
     del app
     gc.collect()
+
 
